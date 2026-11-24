@@ -25,19 +25,19 @@ class MainActivity : ComponentActivity() {
 
     // CHANGE THIS TO YOUR WINDOWS IP
     private val serverUrl =
-     //   "http://10.40.102.29:8080/api/v1/register"
-        "http://10.100.1.141:8080/api/v1/register"
+        "http://10.40.102.29:8080/api/v1/register"
+     //   "http://10.100.1.141:8080/api/v1/register"
 
     private val validateUrl =
-    //    "http://10.40.102.29:8080/api/v1/validate"
-        "http://10.100.1.141:8080/api/v1/validate"
+        "http://10.40.102.29:8080/api/v1/validate"
+    //    "http://10.100.1.141:8080/api/v1/validate"
 
     private val heartbeatUrl =
-    //    "http://10.40.102.29:8080/api/v1/heartbeat"
-        "http://10.100.1.141:8080/api/v1/heartbeat"
+        "http://10.40.102.29:8080/api/v1/heartbeat"
+    //    "http://10.100.1.141:8080/api/v1/heartbeat"
     private fun validateToken(
         token: String
-    ): Boolean {
+    ): String {
 
         return try {
 
@@ -75,11 +75,28 @@ class MainActivity : ComponentActivity() {
             val json =
                 JSONObject(response)
 
-            json.getBoolean("valid")
+            val valid =
+                json.getBoolean("valid")
+
+            if (valid) {
+
+                "VALID"
+
+            } else {
+
+                val reason =
+                    json.optString("reason", "")
+
+                if (reason == "disabled") {
+                    "DISABLED"
+                } else {
+                    "INVALID"
+                }
+            }
 
         } catch (e: Exception) {
 
-            false
+            "INVALID"
         }
     }
 
@@ -126,16 +143,43 @@ class MainActivity : ComponentActivity() {
             val success =
                 json.getBoolean("success")
 
-            println("HEARTBEAT RESULT = $success")
+            val enabled =
+                json.optBoolean("enabled", false)
 
-            success
+            if (success) {
+
+                val deviceId =
+                    json.getInt("device_id")
+
+                val prefs =
+                    getSharedPreferences(
+                        "sbid",
+                        MODE_PRIVATE
+                    )
+
+                prefs.edit()
+                    .putInt(
+                        "device_id",
+                        deviceId
+                    )
+                    .apply()
+
+                println(
+                    "HEARTBEAT RESULT = $success, ENABLED = $enabled, DEVICE ID = $deviceId"
+                )
+            }
+
+            success && enabled
 
         } catch (e: Exception) {
+
+            println(
+                "HEARTBEAT ERROR = ${e.message}"
+            )
 
             false
         }
     }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -164,12 +208,10 @@ class MainActivity : ComponentActivity() {
 
                         Thread {
 
-                            val valid =
-                                validateToken(token)
+                            while (true) {
 
-                            if (valid) {
-
-                                sendHeartbeat(token)
+                                val validationResult =
+                                    validateToken(token)
 
                                 val deviceId =
                                     prefs.getInt(
@@ -177,21 +219,69 @@ class MainActivity : ComponentActivity() {
                                         -1
                                     )
 
-                                runOnUiThread {
+                                when (validationResult) {
 
-                                    statusText =
-                                        "REGISTERED\n\nDevice ID: $deviceId"
+                                    "VALID" -> {
+
+                                        val heartbeatOk =
+                                            sendHeartbeat(token)
+
+                                        val currentDeviceId =
+                                            prefs.getInt(
+                                                "device_id",
+                                                -1
+                                            )
+
+                                        runOnUiThread {
+
+                                            if (heartbeatOk) {
+
+                                                statusText =
+                                                    "REGISTERED\n\nDevice ID: $currentDeviceId"
+
+                                            } else {
+
+                                                statusText =
+                                                    "DEVICE DISABLED\n\nDevice ID: $currentDeviceId"
+                                            }
+                                        }
+                                    }
+
+                                    "DISABLED" -> {
+
+                                        runOnUiThread {
+
+                                            statusText =
+                                                "DEVICE DISABLED\n\nDevice ID: $deviceId"
+                                        }
+                                    }
+
+                                    else -> {
+
+                                        prefs.edit()
+                                            .remove("device_token")
+                                            .remove("device_id")
+                                            .apply()
+
+                                        runOnUiThread {
+
+                                            statusText =
+                                                "TOKEN INVALID - PLEASE REGISTER"
+                                        }
+
+                                        // Token is genuinely invalid, so stop checking.
+                                        break
+                                    }
                                 }
 
-                            } else {
+                                try {
 
-                            prefs.edit()
-                                .remove("device_token")
-                                .remove("device_id")
-                                .apply()
+                                    Thread.sleep(30_000)
 
-                            statusText =
-                                "TOKEN INVALID - PLEASE REGISTER"
+                                } catch (e: InterruptedException) {
+
+                                    break
+                                }
                             }
 
                         }.start()
@@ -294,6 +384,8 @@ class MainActivity : ComponentActivity() {
                                                 deviceId
                                             )
                                             .apply()
+
+                                        sendHeartbeat(token)
 
                                         runOnUiThread {
                                             statusText =
