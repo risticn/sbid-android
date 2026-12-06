@@ -20,30 +20,66 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import androidx.compose.runtime.LaunchedEffect
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
+import android.os.Build
+import androidx.core.content.ContextCompat
+import android.content.Intent
+
+
 
 class MainActivity : ComponentActivity() {
 
     // CHANGE THIS TO YOUR WINDOWS IP
+    private val baseUrl = "https://sbid.ristic.org.uk"
+
     private val serverUrl =
-        "http://10.40.102.29:8080/api/v1/register"
-     //   "http://10.100.1.141:8080/api/v1/register"
+        "$baseUrl/api/v1/register"
 
     private val validateUrl =
-        "http://10.40.102.29:8080/api/v1/validate"
-    //    "http://10.100.1.141:8080/api/v1/validate"
+        "$baseUrl/api/v1/validate"
 
     private val heartbeatUrl =
-        "http://10.40.102.29:8080/api/v1/heartbeat"
-    //    "http://10.100.1.141:8080/api/v1/heartbeat"
-    private fun validateToken(
-        token: String
-    ): String {
+        "$baseUrl/api/v1/heartbeat"
+
+    @Suppress("DEPRECATION")
+    private fun isConnectedToSBIDWifi(): Boolean {
+
+        val wifiManager =
+            applicationContext.getSystemService(
+                Context.WIFI_SERVICE
+            ) as android.net.wifi.WifiManager
+
+        if (!wifiManager.isWifiEnabled) {
+            android.util.Log.d(
+                "SBID_WIFI",
+                "Wi-Fi is disabled"
+            )
+            return false
+        }
+
+        val wifiInfo = wifiManager.connectionInfo
+
+        val ssid = wifiInfo.ssid
+            ?.removeSurrounding("\"")
+
+        android.util.Log.d(
+            "SBID_WIFI",
+            "Detected SSID: $ssid"
+        )
+
+        return ssid == "SBID"
+    }
+    private fun validateToken(token: String): String {
 
         return try {
 
             val connection =
-                URL(validateUrl)
-                    .openConnection() as HttpURLConnection
+                URL(validateUrl).openConnection() as HttpURLConnection
 
             connection.requestMethod = "POST"
 
@@ -52,14 +88,13 @@ class MainActivity : ComponentActivity() {
                 "application/json"
             )
 
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+
             connection.doOutput = true
 
             val payload = JSONObject()
-
-            payload.put(
-                "token",
-                token
-            )
+            payload.put("token", token)
 
             OutputStreamWriter(
                 connection.outputStream
@@ -67,25 +102,28 @@ class MainActivity : ComponentActivity() {
                 it.write(payload.toString())
             }
 
+            val responseCode = connection.responseCode
+
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                connection.disconnect()
+                return "SERVER_UNAVAILABLE"
+            }
+
             val response =
                 connection.inputStream
                     .bufferedReader()
-                    .readText()
+                    .use { it.readText() }
 
-            val json =
-                JSONObject(response)
+            connection.disconnect()
 
-            val valid =
-                json.getBoolean("valid")
+            val json = JSONObject(response)
+
+            val valid = json.getBoolean("valid")
 
             if (valid) {
-
                 "VALID"
-
             } else {
-
-                val reason =
-                    json.optString("reason", "")
+                val reason = json.optString("reason", "")
 
                 if (reason == "disabled") {
                     "DISABLED"
@@ -96,10 +134,10 @@ class MainActivity : ComponentActivity() {
 
         } catch (e: Exception) {
 
-            "INVALID"
+            "SERVER_UNAVAILABLE"
+
         }
     }
-
     private fun sendHeartbeat(
         token: String
     ): Boolean {
@@ -181,7 +219,20 @@ class MainActivity : ComponentActivity() {
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
+
         super.onCreate(savedInstanceState)
+
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
+                1001
+            )
+        }
 
         setContent {
             SBIDClientTheme {
@@ -210,6 +261,24 @@ class MainActivity : ComponentActivity() {
 
                             while (true) {
 
+                                // Check whether connected to the required SBID Wi-Fi
+                                if (!isConnectedToSBIDWifi()) {
+
+                                    runOnUiThread {
+                                        statusText =
+                                            "SBID WI-FI REQUIRED\n\nPlease connect to Wi-Fi network: SBID"
+                                    }
+
+                                    try {
+                                        Thread.sleep(30_000)
+                                    } catch (e: InterruptedException) {
+                                        break
+                                    }
+
+                                    continue
+                                }
+
+                                // Connected to SBID Wi-Fi, continue validation
                                 val validationResult =
                                     validateToken(token)
 
@@ -255,8 +324,17 @@ class MainActivity : ComponentActivity() {
                                                 "DEVICE DISABLED\n\nDevice ID: $deviceId"
                                         }
                                     }
+                                    "SERVER_UNAVAILABLE" -> {
 
-                                    else -> {
+                                        runOnUiThread {
+
+                                            statusText =
+                                                "SERVER UNAVAILABLE\n\nDevice ID: $deviceId\n\nWaiting for connection..."
+
+                                        }
+
+                                    }
+                                    "INVALID" -> {
 
                                         prefs.edit()
                                             .remove("device_token")
@@ -272,6 +350,12 @@ class MainActivity : ComponentActivity() {
                                         // Token is genuinely invalid, so stop checking.
                                         break
                                     }
+                                    else -> {
+                                        runOnUiThread {
+                                            statusText = "UNKNOWN DEVICE STATUS"
+                                        }
+                                    }
+
                                 }
 
                                 try {
@@ -306,102 +390,131 @@ class MainActivity : ComponentActivity() {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
 
+                        // Open Android Wi-Fi settings
+                        Button(
+                            onClick = {
+                                val intent = Intent(
+                                    Settings.Panel.ACTION_WIFI
+                                )
+
+                                startActivity(intent)
+                            }
+                        ) {
+                            Text("Connect to SBID Wi-Fi")
+                        }
+
+                        Spacer(
+                            modifier = Modifier.height(20.dp)
+                        )
+
                         Button(
                             onClick = {
 
                                 Thread {
-
-                                    try {
-
-                                        val androidId =
-                                            Settings.Secure.getString(
-                                                contentResolver,
-                                                Settings.Secure.ANDROID_ID
-                                            )
-
-                                        val connection =
-                                            URL(serverUrl)
-                                                .openConnection() as HttpURLConnection
-
-                                        connection.requestMethod = "POST"
-                                        connection.setRequestProperty(
-                                            "Content-Type",
-                                            "application/json"
-                                        )
-
-                                        connection.doOutput = true
-
-                                        val payload = JSONObject()
-
-                                        payload.put(
-                                            "android_id",
-                                            androidId
-                                        )
-
-                                        payload.put(
-                                            "device_name",
-                                            android.os.Build.MODEL
-                                        )
-
-                                        payload.put(
-                                            "app_version",
-                                            "1.0"
-                                        )
-
-                                        OutputStreamWriter(
-                                            connection.outputStream
-                                        ).use {
-                                            it.write(payload.toString())
-                                        }
-
-                                        val response =
-                                            connection.inputStream
-                                                .bufferedReader()
-                                                .readText()
-
-                                        val json =
-                                            JSONObject(response)
-
-                                        val token =
-                                            json.getString("token")
-
-                                        val deviceId =
-                                            json.getInt("device_id")
-
-                                        val prefs =
-                                            getSharedPreferences(
-                                                "sbid",
-                                                MODE_PRIVATE
-                                            )
-
-                                        prefs.edit()
-                                            .putString(
-                                                "device_token",
-                                                token
-                                            )
-                                            .putInt(
-                                                "device_id",
-                                                deviceId
-                                            )
-                                            .apply()
-
-                                        sendHeartbeat(token)
+                                    if (!isConnectedToSBIDWifi()) {
 
                                         runOnUiThread {
                                             statusText =
-                                                "SUCCESS\n\nToken:\n$token"
+                                                "SBID WI-FI REQUIRED\n\nPlease connect to Wi-Fi network: SBID"
                                         }
 
-                                    } catch (e: Exception) {
+                                    } else {
 
-                                        runOnUiThread {
-                                            statusText =
-                                                "ERROR:\n${e.message}"
+                                        try {
+
+                                            val androidId =
+                                                Settings.Secure.getString(
+                                                    contentResolver,
+                                                    Settings.Secure.ANDROID_ID
+                                                )
+
+                                            val connection =
+                                                URL(serverUrl)
+                                                    .openConnection() as HttpURLConnection
+
+                                            connection.requestMethod = "POST"
+                                            connection.setRequestProperty(
+                                                "Content-Type",
+                                                "application/json"
+                                            )
+
+                                            connection.doOutput = true
+
+                                            val payload = JSONObject()
+
+                                            payload.put(
+                                                "android_id",
+                                                androidId
+                                            )
+
+                                            payload.put(
+                                                "device_name",
+                                                android.os.Build.MODEL
+                                            )
+
+                                            payload.put(
+                                                "app_version",
+                                                "1.0"
+                                            )
+
+                                            OutputStreamWriter(
+                                                connection.outputStream
+                                            ).use {
+                                                it.write(payload.toString())
+                                            }
+
+                                            val response =
+                                                connection.inputStream
+                                                    .bufferedReader()
+                                                    .readText()
+
+                                            val json =
+                                                JSONObject(response)
+
+                                            val token =
+                                                json.getString("token")
+
+                                            val deviceId =
+                                                json.getInt("device_id")
+
+                                            val prefs =
+                                                getSharedPreferences(
+                                                    "sbid",
+                                                    MODE_PRIVATE
+                                                )
+
+                                            prefs.edit()
+                                                .putString(
+                                                    "device_token",
+                                                    token
+                                                )
+                                                .putInt(
+                                                    "device_id",
+                                                    deviceId
+                                                )
+                                                .apply()
+
+                                            sendHeartbeat(token)
+
+                                            runOnUiThread {
+                                                statusText =
+                                                    "SUCCESS\n\nToken:\n$token"
+                                            }
+
+                                        } catch (e: Exception) {
+
+                                            runOnUiThread {
+                                                statusText =
+                                                    "ERROR:\n${e.message}"
+                                            }
                                         }
-                                    }
 
-                                }.start()
-                            }
+                                    } // Close else block
+
+                                }.start() // Close Thread
+
+                            } // Close onClick
+
                         ) {
                             Text("Register Device")
                         }
