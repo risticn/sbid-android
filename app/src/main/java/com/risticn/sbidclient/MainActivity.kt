@@ -29,6 +29,8 @@ import android.net.wifi.WifiInfo
 import android.os.Build
 import androidx.core.content.ContextCompat
 import android.content.Intent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.Card
 
 
 
@@ -249,6 +251,15 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf("Checking registration...")
                 }
 
+                var statusColor by remember {
+                    mutableStateOf(Color.Gray)
+                }
+
+                var lastHeartbeatTime by remember {
+                    mutableStateOf("Never")
+                }
+
+
                 var isSBIDWifiConnected by remember {
                     mutableStateOf(isConnectedToSBIDWifi())
                 }
@@ -323,13 +334,26 @@ class MainActivity : ComponentActivity() {
 
                                             if (heartbeatOk) {
 
+                                                statusColor = Color(0xFF2E7D32)
+                                                lastHeartbeatTime =
+                                                    java.text.SimpleDateFormat(
+                                                        "dd MMM yyyy, HH:mm:ss",
+                                                        java.util.Locale.getDefault()
+                                                    ).format(java.util.Date())
+
                                                 statusText =
-                                                    "REGISTERED\n\nDevice ID: $currentDeviceId"
+                                                    "Registration: Active\n" +
+                                                            "Device ID: $currentDeviceId\n" +
+                                                            "Server: Connected\n" +
+                                                            "Heartbeat: Successful"
 
                                             } else {
-
+                                                statusColor = Color(0xFFEF6C00)
                                                 statusText =
-                                                    "DEVICE DISABLED\n\nDevice ID: $currentDeviceId"
+                                                    "REGISTRATION: VALID\n\n" +
+                                                            "DEVICE ID: $currentDeviceId\n\n" +
+                                                            "HEARTBEAT: FAILED\n\n" +
+                                                            "Device status could not be confirmed."
                                             }
                                         }
                                     }
@@ -337,7 +361,7 @@ class MainActivity : ComponentActivity() {
                                     "DISABLED" -> {
 
                                         runOnUiThread {
-
+                                            statusColor = Color(0xFFC62828)
                                             statusText =
                                                 "DEVICE DISABLED\n\nDevice ID: $deviceId"
                                         }
@@ -345,7 +369,7 @@ class MainActivity : ComponentActivity() {
                                     "SERVER_UNAVAILABLE" -> {
 
                                         runOnUiThread {
-
+                                            statusColor = Color(0xFFEF6C00)
                                             statusText =
                                                 "SERVER UNAVAILABLE\n\nDevice ID: $deviceId\n\nWaiting for connection..."
 
@@ -355,6 +379,7 @@ class MainActivity : ComponentActivity() {
                                     "INVALID" -> {
 
                                         runOnUiThread {
+                                            statusColor = Color(0xFFC62828)
                                             statusText =
                                                 "REGISTRATION VALIDATION FAILED\n\n" +
                                                         "Stored token preserved.\n" +
@@ -540,10 +565,44 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.height(20.dp)
                         )
 
-                        Text(
-                            text = statusText,
-                            fontSize = 16.sp
-                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp)
+                            ) {
+                                Text(
+                                    text = "DEVICE STATUS",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                Spacer(
+                                    modifier = Modifier.height(16.dp)
+                                )
+
+                                Text(
+                                    text = statusText,
+                                    fontSize = 16.sp,
+                                    lineHeight = 26.sp,
+                                    color = statusColor
+                                )
+                            }
+                        }
+
+                        if (lastHeartbeatTime != "Never") {
+
+                            Spacer(
+                                modifier = Modifier.height(20.dp)
+                            )
+
+                            Text(
+                                text = "Last successful heartbeat: $lastHeartbeatTime",
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
                     }
                 }
             }
