@@ -31,7 +31,11 @@ import androidx.core.content.ContextCompat
 import android.content.Intent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Card
-
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 
 class MainActivity : ComponentActivity() {
@@ -83,63 +87,66 @@ class MainActivity : ComponentActivity() {
             val connection =
                 URL(validateUrl).openConnection() as HttpURLConnection
 
-            connection.requestMethod = "POST"
+            try {
 
-            connection.setRequestProperty(
-                "Content-Type",
-                "application/json"
-            )
+                connection.requestMethod = "POST"
 
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json"
+                )
 
-            connection.doOutput = true
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                connection.doOutput = true
 
-            val payload = JSONObject()
-            payload.put("token", token)
+                val payload = JSONObject()
+                payload.put("token", token)
 
-            OutputStreamWriter(
-                connection.outputStream
-            ).use {
-                it.write(payload.toString())
-            }
-
-            val responseCode = connection.responseCode
-
-            if (responseCode != HttpURLConnection.HTTP_OK) {
-                connection.disconnect()
-                return "SERVER_UNAVAILABLE"
-            }
-
-            val response =
-                connection.inputStream
-                    .bufferedReader()
-                    .use { it.readText() }
-
-            connection.disconnect()
-
-            val json = JSONObject(response)
-
-            val valid = json.getBoolean("valid")
-
-            if (valid) {
-                "VALID"
-            } else {
-                val reason = json.optString("reason", "")
-
-                if (reason == "disabled") {
-                    "DISABLED"
-                } else {
-                    "INVALID"
+                OutputStreamWriter(
+                    connection.outputStream
+                ).use {
+                    it.write(payload.toString())
                 }
+
+                val responseCode = connection.responseCode
+
+                if (responseCode != HttpURLConnection.HTTP_OK) {
+                    "SERVER_UNAVAILABLE"
+                } else {
+
+                    val response =
+                        connection.inputStream
+                            .bufferedReader()
+                            .use { it.readText() }
+
+                    val json = JSONObject(response)
+
+                    val valid = json.getBoolean("valid")
+
+                    if (valid) {
+                        "VALID"
+                    } else {
+
+                        val reason = json.optString("reason", "")
+
+                        if (reason == "disabled") {
+                            "DISABLED"
+                        } else {
+                            "INVALID"
+                        }
+                    }
+                }
+
+            } finally {
+                connection.disconnect()
             }
 
         } catch (e: Exception) {
-
             "SERVER_UNAVAILABLE"
-
         }
     }
+
     private fun sendHeartbeat(
         token: String
     ): Boolean {
@@ -150,12 +157,17 @@ class MainActivity : ComponentActivity() {
                 URL(heartbeatUrl)
                     .openConnection() as HttpURLConnection
 
-            connection.requestMethod = "POST"
+            try {
+
+                connection.requestMethod = "POST"
 
             connection.setRequestProperty(
                 "Content-Type",
                 "application/json"
             )
+
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
 
             connection.doOutput = true
 
@@ -209,7 +221,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            success && enabled
+                success && enabled
+
+            } finally {
+                connection.disconnect()
+            }
 
         } catch (e: Exception) {
 
@@ -285,24 +301,24 @@ class MainActivity : ComponentActivity() {
                         )
 
                     if (token != null) {
+                        withContext(Dispatchers.IO) {
 
-                        Thread {
+                            android.util.Log.d(
+                                "SBID_HEARTBEAT",
+                                "Heartbeat coroutine started"
+                            )
 
-                            while (true) {
+                            try {
+                                while (coroutineContext.isActive) {
 
                                 // Check whether connected to the required SBID Wi-Fi
                                 if (!isConnectedToSBIDWifi()) {
-
-                                    runOnUiThread {
+                                    withContext(Dispatchers.Main) {
                                         statusText =
                                             "SBID WI-FI REQUIRED\n\nPlease connect to Wi-Fi network: SBID"
                                     }
 
-                                    try {
-                                        Thread.sleep(30_000)
-                                    } catch (e: InterruptedException) {
-                                        break
-                                    }
+                                    delay(30_000)
 
                                     continue
                                 }
@@ -395,22 +411,18 @@ class MainActivity : ComponentActivity() {
 
                                 }
 
-                                try {
-
-                                    Thread.sleep(30_000)
-
-                                } catch (e: InterruptedException) {
-
-                                    break
+                                    delay(30_000)
                                 }
+                            } finally {
+                                android.util.Log.d(
+                                    "SBID_HEARTBEAT",
+                                    "Heartbeat coroutine stopped"
+                                )
                             }
-
-                        }.start()
+                        }
 
                     } else {
-
-                        statusText =
-                            "NOT REGISTERED"
+                        statusText = "NOT REGISTERED"
                     }
                 }
 
@@ -471,7 +483,11 @@ class MainActivity : ComponentActivity() {
                                                     URL(serverUrl)
                                                         .openConnection() as HttpURLConnection
 
-                                                connection.requestMethod = "POST"
+                                                try {
+
+                                                    connection.requestMethod = "POST"
+                                                connection.connectTimeout = 5000
+                                                connection.readTimeout = 5000
                                                 connection.setRequestProperty(
                                                     "Content-Type",
                                                     "application/json"
@@ -505,7 +521,7 @@ class MainActivity : ComponentActivity() {
                                                 val response =
                                                     connection.inputStream
                                                         .bufferedReader()
-                                                        .readText()
+                                                        .use { it.readText() }
 
                                                 val json =
                                                     JSONObject(response)
@@ -535,10 +551,14 @@ class MainActivity : ComponentActivity() {
 
                                                 sendHeartbeat(token)
 
-                                                runOnUiThread {
-                                                    isDeviceRegistered = true
-                                                    statusText =
-                                                        "SUCCESS\n\nToken:\n$token"
+                                                    runOnUiThread {
+                                                        isDeviceRegistered = true
+                                                        statusText =
+                                                            "SUCCESS\n\nToken:\n$token"
+                                                    }
+
+                                                } finally {
+                                                    connection.disconnect()
                                                 }
 
                                             } catch (e: Exception) {
