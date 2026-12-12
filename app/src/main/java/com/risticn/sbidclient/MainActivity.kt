@@ -161,67 +161,88 @@ class MainActivity : ComponentActivity() {
 
                 connection.requestMethod = "POST"
 
-            connection.setRequestProperty(
-                "Content-Type",
-                "application/json"
-            )
-
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
-
-            connection.doOutput = true
-
-            val payload = JSONObject()
-
-            payload.put(
-                "token",
-                token
-            )
-
-            OutputStreamWriter(
-                connection.outputStream
-            ).use {
-                it.write(payload.toString())
-            }
-
-            val response =
-                connection.inputStream
-                    .bufferedReader()
-                    .readText()
-
-            val json =
-                JSONObject(response)
-
-            val success =
-                json.getBoolean("success")
-
-            val enabled =
-                json.optBoolean("enabled", false)
-
-            if (success) {
-
-                val deviceId =
-                    json.getInt("device_id")
-
-                val prefs =
-                    getSharedPreferences(
-                        "sbid",
-                        MODE_PRIVATE
-                    )
-
-                prefs.edit()
-                    .putInt(
-                        "device_id",
-                        deviceId
-                    )
-                    .apply()
-
-                println(
-                    "HEARTBEAT RESULT = $success, ENABLED = $enabled, DEVICE ID = $deviceId"
+                connection.setRequestProperty(
+                    "Content-Type",
+                    "application/json"
                 )
-            }
 
-                success && enabled
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+
+                connection.doOutput = true
+
+                val payload = JSONObject()
+
+                payload.put(
+                    "token",
+                    token
+                )
+
+                OutputStreamWriter(
+                    connection.outputStream
+                ).use {
+                    it.write(payload.toString())
+                }
+
+                val responseCode = connection.responseCode
+
+                if (responseCode != HttpURLConnection.HTTP_OK) {
+
+                    android.util.Log.w(
+                        "SBID_HEARTBEAT",
+                        "Heartbeat failed: HTTP $responseCode"
+                    )
+
+                    false
+
+                } else {
+
+                    val response =
+                        connection.inputStream
+                            .bufferedReader()
+                            .use { it.readText() }
+
+                    val json =
+                        JSONObject(response)
+
+                    val success =
+                        json.getBoolean("success")
+
+                    val enabled =
+                        json.optBoolean("enabled", false)
+
+                    if (success) {
+
+                        val deviceId =
+                            json.getInt("device_id")
+
+                        val prefs =
+                            getSharedPreferences(
+                                "sbid",
+                                MODE_PRIVATE
+                            )
+
+                        prefs.edit()
+                            .putInt(
+                                "device_id",
+                                deviceId
+                            )
+                            .apply()
+
+                        android.util.Log.d(
+                            "SBID_HEARTBEAT",
+                            "Heartbeat OK: device_id=$deviceId, enabled=$enabled"
+                        )
+                    } else {
+
+                        android.util.Log.w(
+                            "SBID_HEARTBEAT",
+                            "Heartbeat rejected by server: success=false"
+                        )
+                    }
+
+                    success && enabled
+                }
 
             } finally {
                 connection.disconnect()
@@ -229,8 +250,9 @@ class MainActivity : ComponentActivity() {
 
         } catch (e: Exception) {
 
-            println(
-                "HEARTBEAT ERROR = ${e.message}"
+            android.util.Log.e(
+                "SBID_HEARTBEAT",
+                "Heartbeat error: ${e.javaClass.simpleName}: ${e.message}"
             )
 
             false
