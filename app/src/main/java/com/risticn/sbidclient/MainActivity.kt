@@ -286,7 +286,7 @@ class MainActivity : ComponentActivity() {
                         kotlinx.coroutines.delay(2000)
                     }
                 }
-                LaunchedEffect(Unit) {
+                LaunchedEffect(isDeviceRegistered) {
 
                     val prefs =
                         getSharedPreferences(
@@ -311,17 +311,31 @@ class MainActivity : ComponentActivity() {
                             try {
                                 while (coroutineContext.isActive) {
 
-                                // Check whether connected to the required SBID Wi-Fi
-                                if (!isConnectedToSBIDWifi()) {
-                                    withContext(Dispatchers.Main) {
-                                        statusText =
-                                            "SBID WI-FI REQUIRED\n\nPlease connect to Wi-Fi network: SBID"
+                                    // Check whether connected to the required SBID Wi-Fi
+                                    if (!isConnectedToSBIDWifi()) {
+                                        withContext(Dispatchers.Main) {
+                                            statusColor = Color(0xFFEF6C00)
+                                            statusText =
+                                                "SBID WI-FI REQUIRED\n\nPlease connect to Wi-Fi network: SBID"
+                                        }
+
+                                        // Re-check every 2 seconds (maximum 30 seconds)
+                                        // so the heartbeat resumes quickly after reconnecting
+                                        var waitedMs = 0L
+                                        while (waitedMs < 30_000 && !isConnectedToSBIDWifi()) {
+                                            delay(2_000)
+                                            waitedMs += 2_000
+                                        }
+
+                                        if (isConnectedToSBIDWifi()) {
+                                            android.util.Log.d(
+                                                "SBID_HEARTBEAT",
+                                                "SBID Wi-Fi restored, resuming heartbeat"
+                                            )
+                                        }
+
+                                        continue
                                     }
-
-                                    delay(30_000)
-
-                                    continue
-                                }
 
                                 // Connected to SBID Wi-Fi, continue validation
                                 val validationResult =
