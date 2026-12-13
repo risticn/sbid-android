@@ -341,4 +341,45 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+
+        if (requestCode != 1001) {
+            return
+        }
+
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            android.util.Log.d(
+                "SBID_SERVICE",
+                "Location permission granted, starting service"
+            )
+
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, HeartbeatService::class.java)
+            )
+        } else {
+            android.util.Log.w(
+                "SBID_SERVICE",
+                "Location permission denied, service not started"
+            )
+
+            SbidStatus.set(
+                "LOCATION PERMISSION REQUIRED\n\n" +
+                        "SBID needs location access to check the SBID Wi-Fi network.\n\n" +
+                        "Allow it in Settings → Apps → SBIDClient → Permissions.",
+                0xFFEF6C00
+            )
+        }
+    }}
