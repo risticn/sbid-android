@@ -40,227 +40,22 @@ import kotlin.coroutines.coroutineContext
 
 class MainActivity : ComponentActivity() {
 
-    // CHANGE THIS TO YOUR WINDOWS IP
-    private val baseUrl = "https://sbid.ristic.org.uk"
+    private val serverUrl = SbidApi.REGISTER_URL
 
-    private val serverUrl =
-        "$baseUrl/api/v1/register"
+    private fun isConnectedToSBIDWifi(): Boolean =
+        SbidApi.isConnectedToSBIDWifi(applicationContext)
 
-    private val validateUrl =
-        "$baseUrl/api/v1/validate"
+    private fun validateToken(token: String): String =
+        SbidApi.validateToken(token)
 
-    private val heartbeatUrl =
-        "$baseUrl/api/v1/heartbeat"
+    private fun sendHeartbeat(token: String): Boolean =
+        SbidApi.sendHeartbeat(applicationContext, token)
 
-    @Suppress("DEPRECATION")
-    private fun isConnectedToSBIDWifi(): Boolean {
-
-        val wifiManager =
-            applicationContext.getSystemService(
-                Context.WIFI_SERVICE
-            ) as android.net.wifi.WifiManager
-
-        if (!wifiManager.isWifiEnabled) {
-            android.util.Log.d(
-                "SBID_WIFI",
-                "Wi-Fi is disabled"
-            )
-            return false
-        }
-
-        val wifiInfo = wifiManager.connectionInfo
-
-        val ssid = wifiInfo.ssid
-            ?.removeSurrounding("\"")
-
-        android.util.Log.d(
-            "SBID_WIFI",
-            "Detected SSID: $ssid"
-        )
-
-        return ssid == "SBID"
-    }
-    private fun validateToken(token: String): String {
-
-        return try {
-
-            val connection =
-                URL(validateUrl).openConnection() as HttpURLConnection
-
-            try {
-
-                connection.requestMethod = "POST"
-
-                connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json"
-                )
-
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-                connection.doOutput = true
-
-                val payload = JSONObject()
-                payload.put("token", token)
-
-                OutputStreamWriter(
-                    connection.outputStream
-                ).use {
-                    it.write(payload.toString())
-                }
-
-                val responseCode = connection.responseCode
-
-                if (responseCode != HttpURLConnection.HTTP_OK) {
-                    "SERVER_UNAVAILABLE"
-                } else {
-
-                    val response =
-                        connection.inputStream
-                            .bufferedReader()
-                            .use { it.readText() }
-
-                    val json = JSONObject(response)
-
-                    val valid = json.getBoolean("valid")
-
-                    if (valid) {
-                        "VALID"
-                    } else {
-
-                        val reason = json.optString("reason", "")
-
-                        if (reason == "disabled") {
-                            "DISABLED"
-                        } else {
-                            "INVALID"
-                        }
-                    }
-                }
-
-            } finally {
-                connection.disconnect()
-            }
-
-        } catch (e: Exception) {
-            "SERVER_UNAVAILABLE"
-        }
-    }
-
-    private fun sendHeartbeat(
-        token: String
-    ): Boolean {
-
-        return try {
-
-            val connection =
-                URL(heartbeatUrl)
-                    .openConnection() as HttpURLConnection
-
-            try {
-
-                connection.requestMethod = "POST"
-
-                connection.setRequestProperty(
-                    "Content-Type",
-                    "application/json"
-                )
-
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-
-                connection.doOutput = true
-
-                val payload = JSONObject()
-
-                payload.put(
-                    "token",
-                    token
-                )
-
-                OutputStreamWriter(
-                    connection.outputStream
-                ).use {
-                    it.write(payload.toString())
-                }
-
-                val responseCode = connection.responseCode
-
-                if (responseCode != HttpURLConnection.HTTP_OK) {
-
-                    android.util.Log.w(
-                        "SBID_HEARTBEAT",
-                        "Heartbeat failed: HTTP $responseCode"
-                    )
-
-                    false
-
-                } else {
-
-                    val response =
-                        connection.inputStream
-                            .bufferedReader()
-                            .use { it.readText() }
-
-                    val json =
-                        JSONObject(response)
-
-                    val success =
-                        json.getBoolean("success")
-
-                    val enabled =
-                        json.optBoolean("enabled", false)
-
-                    if (success) {
-
-                        val deviceId =
-                            json.getInt("device_id")
-
-                        val prefs =
-                            getSharedPreferences(
-                                "sbid",
-                                MODE_PRIVATE
-                            )
-
-                        prefs.edit()
-                            .putInt(
-                                "device_id",
-                                deviceId
-                            )
-                            .apply()
-
-                        android.util.Log.d(
-                            "SBID_HEARTBEAT",
-                            "Heartbeat OK: device_id=$deviceId, enabled=$enabled"
-                        )
-                    } else {
-
-                        android.util.Log.w(
-                            "SBID_HEARTBEAT",
-                            "Heartbeat rejected by server: success=false"
-                        )
-                    }
-
-                    success && enabled
-                }
-
-            } finally {
-                connection.disconnect()
-            }
-
-        } catch (e: Exception) {
-
-            android.util.Log.e(
-                "SBID_HEARTBEAT",
-                "Heartbeat error: ${e.javaClass.simpleName}: ${e.message}"
-            )
-
-            false
-        }
-    }
     override fun onCreate(savedInstanceState: Bundle?) {
 
         super.onCreate(savedInstanceState)
+
+        val permissionsToRequest = mutableListOf<String>()
 
         if (
             ContextCompat.checkSelfPermission(
@@ -268,9 +63,36 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.ACCESS_FINE_LOCATION
             ) != PackageManager.PERMISSION_GRANTED
         ) {
+            permissionsToRequest.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        if (permissionsToRequest.isNotEmpty()) {
             requestPermissions(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION),
+                permissionsToRequest.toTypedArray(),
                 1001
+            )
+        }
+
+        // Start the background service (step 9: test-only, sends no heartbeat)
+        if (
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, HeartbeatService::class.java)
             )
         }
 
