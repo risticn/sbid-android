@@ -27,6 +27,11 @@ class HeartbeatService : Service() {
         private const val TAG = "SBID_SERVICE"
         private const val CHANNEL_ID = "sbid_heartbeat"
         private const val NOTIFICATION_ID = 1
+
+        private const val GREEN = 0xFF2E7D32
+        private const val ORANGE = 0xFFEF6C00
+        private const val RED = 0xFFC62828
+        private const val GRAY = 0xFF888888
     }
 
     private val serviceScope =
@@ -66,18 +71,123 @@ class HeartbeatService : Service() {
 
         loopJob = serviceScope.launch {
 
-            Log.d(TAG, "Service loop started")
+            Log.d(TAG, "Service heartbeat loop started")
+
+            val prefs =
+                getSharedPreferences("sbid", Context.MODE_PRIVATE)
 
             try {
                 while (isActive) {
-                    Log.d(
-                        TAG,
-                        "Service tick: SBID Wi-Fi = ${isOnSbidWifi()}"
-                    )
+
+                    // Token is re-read every cycle, so a fresh registration is picked up
+                    val token = prefs.getString("device_token", null)
+
+                    if (token == null) {
+                        SbidStatus.set("NOT REGISTERED", GRAY)
+                        delay(2_000)
+                        continue
+                    }
+
+                    // Check whether connected to the required SBID Wi-Fi
+                    if (!SbidApi.isConnectedToSBIDWifi(this@HeartbeatService)) {
+
+                        SbidStatus.set(
+                            "SBID WI-FI REQUIRED\n\nPlease connect to Wi-Fi network: SBID",
+                            ORANGE
+                        )
+
+                        // Re-check every 2 seconds (maximum 30 seconds)
+                        var waitedMs = 0L
+                        while (
+                            waitedMs < 30_000 &&
+                            !SbidApi.isConnectedToSBIDWifi(this@HeartbeatService)
+                        ) {
+                            delay(2_000)
+                            waitedMs += 2_000
+                        }
+
+                        if (SbidApi.isConnectedToSBIDWifi(this@HeartbeatService)) {
+                            Log.d(
+                                "SBID_HEARTBEAT",
+                                "SBID Wi-Fi restored, resuming heartbeat"
+                            )
+                        }
+
+                        continue
+                    }
+
+                    val deviceId = prefs.getInt("device_id", -1)
+
+                    when (SbidApi.validateToken(token)) {
+
+                        "VALID" -> {
+
+                            val heartbeatOk =
+                                SbidApi.sendHeartbeat(this@HeartbeatService, token)
+
+                            val currentDeviceId = prefs.getInt("device_id", -1)
+
+                            if (heartbeatOk) {
+
+                                val time =
+                                    java.text.SimpleDateFormat(
+                                        "dd MMM yyyy, HH:mm:ss",
+                                        java.util.Locale.getDefault()
+                                    ).format(java.util.Date())
+
+                                SbidStatus.heartbeatSucceeded(
+                                    "Registration: Active\n" +
+                                            "Device ID: $currentDeviceId\n" +
+                                            "Server: Connected\n" +
+                                            "Heartbeat: Successful",
+                                    GREEN,
+                                    time
+                                )
+
+                            } else {
+
+                                SbidStatus.set(
+                                    "REGISTRATION: VALID\n\n" +
+                                            "DEVICE ID: $currentDeviceId\n\n" +
+                                            "HEARTBEAT: FAILED\n\n" +
+                                            "Device status could not be confirmed.",
+                                    ORANGE
+                                )
+                            }
+                        }
+
+                        "DISABLED" -> {
+                            SbidStatus.set(
+                                "DEVICE DISABLED\n\nDevice ID: $deviceId",
+                                RED
+                            )
+                        }
+
+                        "SERVER_UNAVAILABLE" -> {
+                            SbidStatus.set(
+                                "SERVER UNAVAILABLE\n\nDevice ID: $deviceId\n\nWaiting for connection...",
+                                ORANGE
+                            )
+                        }
+
+                        "INVALID" -> {
+                            SbidStatus.set(
+                                "REGISTRATION VALIDATION FAILED\n\n" +
+                                        "Stored token preserved.\n" +
+                                        "Please contact the administrator.",
+                                RED
+                            )
+                        }
+
+                        else -> {
+                            SbidStatus.set("UNKNOWN DEVICE STATUS", GRAY)
+                        }
+                    }
+
                     delay(30_000)
                 }
             } finally {
-                Log.d(TAG, "Service loop stopped")
+                Log.d(TAG, "Service heartbeat loop stopped")
             }
         }
 
@@ -88,29 +198,6 @@ class HeartbeatService : Service() {
         serviceScope.cancel()
         Log.d(TAG, "Service destroyed")
         super.onDestroy()
-    }
-
-    // TEMPORARY: test-only SSID check. Step 10 will share one check
-    // between the Activity and the service.
-    @Suppress("DEPRECATION")
-    private fun isOnSbidWifi(): Boolean {
-
-        val wifiManager =
-            applicationContext.getSystemService(
-                Context.WIFI_SERVICE
-            ) as android.net.wifi.WifiManager
-
-        if (!wifiManager.isWifiEnabled) {
-            return false
-        }
-
-        val ssid = wifiManager.connectionInfo
-            .ssid
-            ?.removeSurrounding("\"")
-
-        Log.d(TAG, "Service detected SSID: $ssid")
-
-        return ssid == "SBID"
     }
 
     private fun buildNotification(): Notification {
