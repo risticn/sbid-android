@@ -36,6 +36,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 
 
 class MainActivity : ComponentActivity() {
@@ -124,10 +126,13 @@ class MainActivity : ComponentActivity() {
                     mutableStateOf(isConnectedToSBIDWifi())
                 }
 
+                // Check Wi-Fi for the button only while the screen is visible
                 LaunchedEffect(Unit) {
-                    while (true) {
-                        isSBIDWifiConnected = isConnectedToSBIDWifi()
-                        kotlinx.coroutines.delay(2000)
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (true) {
+                            isSBIDWifiConnected = isConnectedToSBIDWifi()
+                            delay(2000)
+                        }
                     }
                 }
                 // Display the status reported by HeartbeatService
