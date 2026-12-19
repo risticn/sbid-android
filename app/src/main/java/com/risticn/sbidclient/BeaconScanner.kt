@@ -76,6 +76,12 @@ class BeaconScanner(
         }
 
         override fun onScanFailed(errorCode: Int) {
+            if (errorCode == ScanCallback.SCAN_FAILED_ALREADY_STARTED) {
+                // A scan with this callback is still running, so we are in fact scanning
+                scanning = true
+                Log.w(TAG, "Beacon scan already running (errorCode=$errorCode), keeping it")
+                return
+            }
             scanning = false
             Log.e(TAG, "Beacon scan failed: errorCode=$errorCode")
         }
@@ -93,8 +99,9 @@ class BeaconScanner(
                 }
 
                 BluetoothAdapter.STATE_OFF -> {
-                    // Android stops all scans itself when Bluetooth goes off
-                    scanning = false
+                    // Android may keep BLE scanning alive while Bluetooth is "off"
+                    // (Location > Bluetooth scanning), so stop our scan explicitly
+                    stopScan(force = true)
                     Log.d(TAG, "Bluetooth switched off, beacon scan stopped")
                 }
             }
@@ -197,6 +204,12 @@ class BeaconScanner(
             .build()
 
         try {
+            // Clear any scan still registered with this callback (e.g. after Bluetooth off/on)
+            try {
+                scanner.stopScan(scanCallback)
+            } catch (e: Exception) {
+                // Nothing was registered: safe to ignore
+            }
             scanner.startScan(filters, settings, scanCallback)
             scanning = true
             Log.d(TAG, "Beacon scan started (filter name=$BEACON_NAME)")
@@ -210,11 +223,11 @@ class BeaconScanner(
 
     @SuppressLint("MissingPermission")
     @Synchronized
-    private fun stopScan() {
-
-        if (!scanning) {
+    private fun stopScan(force: Boolean = false) {
+        if (!scanning && !force) {
             return
         }
+
 
         scanning = false
 
