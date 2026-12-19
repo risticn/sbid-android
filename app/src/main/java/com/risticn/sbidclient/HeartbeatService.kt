@@ -8,7 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -17,9 +22,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class HeartbeatService : Service() {
 
@@ -27,6 +34,8 @@ class HeartbeatService : Service() {
         private const val TAG = "SBID_SERVICE"
         private const val CHANNEL_ID = "sbid_heartbeat"
         private const val NOTIFICATION_ID = 1
+
+        private const val HEARTBEAT_INTERVAL_MS = 30_000L
 
         private const val GREEN = 0xFF2E7D32
         private const val ORANGE = 0xFFEF6C00
@@ -39,7 +48,18 @@ class HeartbeatService : Service() {
 
     private var loopJob: Job? = null
 
+    // Wake-up signal from the Wi-Fi callback to the heartbeat loop.
+    // CONFLATED: many quick Wi-Fi events become a single wake-up.
+    private val wifiChanged = Channel<Unit>(Channel.CONFLATED)
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        registerWifiCallback()
+    }
 
     override fun onStartCommand(
         intent: Intent?,
@@ -98,6 +118,7 @@ class HeartbeatService : Service() {
 
                         // Re-check every 2 seconds (maximum 30 seconds)
                         var waitedMs = 0L
+
                         while (
                             waitedMs < 30_000 &&
                             !SbidApi.isConnectedToSBIDWifi(this@HeartbeatService)
@@ -184,8 +205,10 @@ class HeartbeatService : Service() {
                         }
                     }
 
-                    delay(30_000)
+                    // Wait 30 s, but return early if SBID Wi-Fi is lost
+                    waitForNextHeartbeat()
                 }
+
             } finally {
                 Log.d(TAG, "Service heartbeat loop stopped")
             }
@@ -194,7 +217,108 @@ class HeartbeatService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Waits until the next heartbeat is due (30 s).
+     * A Wi-Fi event wakes it early: if SBID Wi-Fi is gone it returns at once,
+     * otherwise it keeps waiting the remaining time, so no extra heartbeats are sent.
+     */
+    private suspend fun waitForNextHeartbeat() {
+
+        val deadline = SystemClock.elapsedRealtime() + HEARTBEAT_INTERVAL_MS
+
+        while (true) {
+
+            val remaining = deadline - SystemClock.elapsedRealtime()
+
+            if (remaining <= 0) {
+                return
+            }
+
+            val woken =
+                withTimeoutOrNull(remaining) { wifiChanged.receive() } != null
+
+            if (woken && sbidWifiLostAfterChange()) {
+                Log.d("SBID_WIFI", "SBID Wi-Fi lost, skipping heartbeat wait")
+                return
+            }
+        }
+    }
+
+    /**
+     * Android may report the old SSID for a moment after the network drops,
+     * so re-check up to 5 times over about 2 seconds.
+     */
+    private suspend fun sbidWifiLostAfterChange(): Boolean {
+
+        repeat(5) { attempt ->
+
+            if (!SbidApi.isConnectedToSBIDWifi(this@HeartbeatService)) {
+                return true
+            }
+
+            if (attempt < 4) {
+                delay(500)
+            }
+        }
+
+        return false
+    }
+
+    private fun registerWifiCallback() {
+
+        val connectivityManager =
+            getSystemService(ConnectivityManager::class.java)
+
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+
+            override fun onAvailable(network: Network) {
+                Log.d("SBID_WIFI", "Wi-Fi network available")
+                wifiChanged.trySend(Unit)
+            }
+
+            override fun onLost(network: Network) {
+                Log.d("SBID_WIFI", "Wi-Fi network lost")
+                wifiChanged.trySend(Unit)
+            }
+        }
+
+        try {
+            connectivityManager.registerNetworkCallback(request, callback)
+            networkCallback = callback
+            Log.d(TAG, "Wi-Fi change callback registered")
+        } catch (e: Exception) {
+            // Heartbeat still works without it, Wi-Fi loss is then found within 30 s
+            Log.e(
+                TAG,
+                "Could not register Wi-Fi callback: ${e.javaClass.simpleName}: ${e.message}"
+            )
+        }
+    }
+
+    private fun unregisterWifiCallback() {
+
+        val callback = networkCallback ?: return
+
+        try {
+            getSystemService(ConnectivityManager::class.java)
+                .unregisterNetworkCallback(callback)
+            Log.d(TAG, "Wi-Fi change callback unregistered")
+        } catch (e: Exception) {
+            Log.w(
+                TAG,
+                "Wi-Fi callback unregister failed: ${e.javaClass.simpleName}: ${e.message}"
+            )
+        }
+
+        networkCallback = null
+    }
+
     override fun onDestroy() {
+        unregisterWifiCallback()
         serviceScope.cancel()
         Log.d(TAG, "Service destroyed")
         super.onDestroy()
