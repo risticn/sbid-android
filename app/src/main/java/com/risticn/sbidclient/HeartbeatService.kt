@@ -54,11 +54,14 @@ class HeartbeatService : Service() {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
+    private var beaconScanner: BeaconScanner? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         registerWifiCallback()
+        beaconScanner = BeaconScanner(this, serviceScope)
     }
 
     override fun onStartCommand(
@@ -82,6 +85,8 @@ class HeartbeatService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Start (or retry) the beacon scan, e.g. after the Nearby devices permission is granted
+        beaconScanner?.start()
 
         // Guard against duplicate loops (e.g. Activity recreation calls start again)
         if (loopJob?.isActive == true) {
@@ -318,6 +323,7 @@ class HeartbeatService : Service() {
     }
 
     override fun onDestroy() {
+        beaconScanner?.stop()
         unregisterWifiCallback()
         serviceScope.cancel()
         Log.d(TAG, "Service destroyed")
