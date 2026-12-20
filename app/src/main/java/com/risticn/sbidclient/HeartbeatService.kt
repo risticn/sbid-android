@@ -143,7 +143,14 @@ class HeartbeatService : Service() {
                     }
 
                     val deviceId = prefs.getInt("device_id", -1)
+                    // Read the current NOBET proximity restriction state
+                    val nobetRestricted =
+                        beaconScanner?.isRestrictionActive() == true
 
+                    Log.d(
+                        "SBID_NOBET",
+                        "NOBET restriction state: ${if (nobetRestricted) "ACTIVE" else "LIFTED"}"
+                    )
                     when (SbidApi.validateToken(token)) {
 
                         "VALID" -> {

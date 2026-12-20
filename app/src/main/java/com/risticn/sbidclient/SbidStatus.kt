@@ -9,7 +9,8 @@ import kotlinx.coroutines.flow.update
 data class SbidState(
     val text: String = "Checking registration...",
     val color: Long = 0xFF888888,
-    val lastHeartbeat: String = "Never"
+    val lastHeartbeat: String = "Never",
+    val nobetRestricted: Boolean = false
 )
 
 object SbidStatus {
@@ -27,6 +28,12 @@ object SbidStatus {
     fun heartbeatSucceeded(text: String, color: Long, time: String) {
         _state.update {
             it.copy(text = text, color = color, lastHeartbeat = time)
+        }
+    }
+
+    fun setNobetRestriction(active: Boolean) {
+        _state.update {
+            it.copy(nobetRestricted = active)
         }
     }
 }

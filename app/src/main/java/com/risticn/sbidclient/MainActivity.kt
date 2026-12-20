@@ -129,6 +129,10 @@ class MainActivity : ComponentActivity() {
                 var lastHeartbeatTime by remember {
                     mutableStateOf("Never")
                 }
+                // NOBET BLE proximity restriction
+                var nobetRestricted by remember {
+                    mutableStateOf(false)
+                }
 
 
                 var isSBIDWifiConnected by remember {
@@ -150,6 +154,7 @@ class MainActivity : ComponentActivity() {
                         statusText = state.text
                         statusColor = Color(state.color)
                         lastHeartbeatTime = state.lastHeartbeat
+                        nobetRestricted = state.nobetRestricted
                     }
                 }
 
@@ -311,6 +316,37 @@ class MainActivity : ComponentActivity() {
                         Spacer(
                             modifier = Modifier.height(20.dp)
                         )
+                        // Show warning when NOBET restriction is active
+                        if (nobetRestricted) {
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp)
+                                ) {
+                                    Text(
+                                        text = "NOBET RESTRICTION ACTIVE",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = Color.Red
+                                    )
+
+                                    Spacer(
+                                        modifier = Modifier.height(8.dp)
+                                    )
+
+                                    Text(
+                                        text = "This device is within the NOBET restricted area.",
+                                        fontSize = 16.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            Spacer(
+                                modifier = Modifier.height(20.dp)
+                            )
+                        }
 
                         Card(
                             modifier = Modifier.fillMaxWidth()

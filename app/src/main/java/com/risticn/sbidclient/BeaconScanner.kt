@@ -35,7 +35,17 @@ class BeaconScanner(
     companion object {
         private const val TAG = "SBID_BLE"
         const val BEACON_NAME = "NOBET"
+        // NOBET restriction threshold
+        // Restriction active when RSSI >= -86 dBm
+        private const val RESTRICTION_RSSI_THRESHOLD = -76
+        // Release restriction only when the average RSSI falls below -80 dBm
+        private const val RELEASE_RSSI_THRESHOLD = -80
 
+        // Release restriction if no beacon is detected for 10 seconds
+        private const val BEACON_TIMEOUT_MS = 10_000L
+
+        // RSSI averaging window
+        private const val RSSI_WINDOW_MS = 5_000L
         // Restart the scan regularly so Android does not downgrade a long-running scan
         private const val RESTART_INTERVAL_MS = 10 * 60 * 1000L
 
@@ -50,16 +60,74 @@ class BeaconScanner(
     private var scanning = false
 
     private var restartJob: Job? = null
+    private var timeoutJob: Job? = null
     private var receiverRegistered = false
     private val lastLogTime = HashMap<String, Long>()
+    // Recent NOBET RSSI measurements
+    private val rssiSamples = ArrayDeque<Pair<Long, Int>>()
 
+    // Time of the last detected NOBET advertisement
+    private var lastBeaconSeenTime = 0L
+
+    // Current NOBET restriction state
+    @Volatile
+    private var nobetRestrictionActive = false
+    /**
+     * Returns whether the NOBET restriction is currently active.
+     * Safe to read from the heartbeat service.
+     */
+    fun isRestrictionActive(): Boolean {
+        return nobetRestrictionActive
+    }
     private val scanCallback = object : ScanCallback() {
 
         override fun onScanResult(callbackType: Int, result: ScanResult) {
 
             val address = result.device.address
             val now = SystemClock.elapsedRealtime()
+            // Record every NOBET advertisement for RSSI averaging
+            synchronized(rssiSamples) {
+                lastBeaconSeenTime = now
 
+                rssiSamples.addLast(now to result.rssi)
+
+                // Keep only measurements from the last 5 seconds
+                while (rssiSamples.isNotEmpty() &&
+                    now - rssiSamples.first().first > RSSI_WINDOW_MS
+                ) {
+                    rssiSamples.removeFirst()
+                }
+            }
+
+            // Calculate average RSSI and update NOBET restriction state
+            synchronized(rssiSamples) {
+                if (rssiSamples.isNotEmpty()) {
+
+                    val averageRssi = rssiSamples
+                        .map { it.second }
+                        .average()
+
+                    val shouldRestrict = if (nobetRestrictionActive) {
+                        // Keep restriction active until signal becomes weaker than -80 dBm
+                        averageRssi >= RELEASE_RSSI_THRESHOLD
+                    } else {
+                        // Activate restriction when signal reaches -76 dBm or stronger
+                        averageRssi >= RESTRICTION_RSSI_THRESHOLD
+                    }
+
+                    if (shouldRestrict != nobetRestrictionActive) {
+                        nobetRestrictionActive = shouldRestrict
+                        SbidStatus.setNobetRestriction(shouldRestrict)
+
+                        Log.d(
+                            TAG,
+                            "NOBET restriction ${if (shouldRestrict) "ACTIVE" else "LIFTED"} " +
+                                    "(average RSSI=%.2f dBm, threshold=%d dBm)"
+                                        .format(averageRssi, RESTRICTION_RSSI_THRESHOLD)
+                        )
+                    }
+                }
+            }
             synchronized(lastLogTime) {
                 val last = lastLogTime[address] ?: 0L
                 if (now - last < LOG_INTERVAL_MS) {
@@ -123,6 +191,37 @@ class BeaconScanner(
 
         startScan()
 
+        // Monitor beacon disappearance independently of scan results
+        if (timeoutJob?.isActive != true) {
+            timeoutJob = scope.launch {
+                while (isActive) {
+                    delay(1_000L)
+
+                    val now = SystemClock.elapsedRealtime()
+
+                    synchronized(rssiSamples) {
+                        if (lastBeaconSeenTime > 0L &&
+                            now - lastBeaconSeenTime >= BEACON_TIMEOUT_MS
+                        ) {
+                            rssiSamples.clear()
+                            lastBeaconSeenTime = 0L
+
+                            if (nobetRestrictionActive) {
+                                nobetRestrictionActive = false
+
+                                // Immediately notify the UI that the restriction has been lifted
+                                SbidStatus.setNobetRestriction(false)
+
+                                Log.d(
+                                    TAG,
+                                    "NOBET restriction LIFTED (beacon not detected for 10 seconds)"
+                                )
+                            }                        }
+                    }
+                }
+            }
+        }
+
         if (restartJob?.isActive != true) {
             restartJob = scope.launch {
                 while (isActive) {
@@ -140,6 +239,7 @@ class BeaconScanner(
     fun stop() {
 
         restartJob?.cancel()
+        timeoutJob?.cancel()
         stopScan()
 
         if (receiverRegistered) {
