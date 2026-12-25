@@ -27,6 +27,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.selects.select
 
 class HeartbeatService : Service() {
 
@@ -52,6 +56,10 @@ class HeartbeatService : Service() {
     // CONFLATED: many quick Wi-Fi events become a single wake-up.
     private val wifiChanged = Channel<Unit>(Channel.CONFLATED)
 
+    // Wake-up signal when the NOBET restriction turns on or off,
+    // so the server is told immediately instead of at the next 30 s heartbeat
+    private val nobetChanged = Channel<Unit>(Channel.CONFLATED)
+
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var beaconScanner: BeaconScanner? = null
@@ -62,6 +70,21 @@ class HeartbeatService : Service() {
         super.onCreate()
         registerWifiCallback()
         beaconScanner = BeaconScanner(this, serviceScope)
+
+        // Send an immediate heartbeat whenever the NOBET restriction changes
+        serviceScope.launch {
+            SbidStatus.state
+                .map { it.nobetRestricted }
+                .distinctUntilChanged()
+                .drop(1) // ignore the starting value, react only to changes
+                .collect { active ->
+                    Log.d(
+                        "SBID_NOBET",
+                        "NOBET restriction changed to ${if (active) "ACTIVE" else "LIFTED"}, sending heartbeat now"
+                    )
+                    nobetChanged.trySend(Unit)
+                }
+        }
     }
 
     override fun onStartCommand(
@@ -254,12 +277,28 @@ class HeartbeatService : Service() {
                 return
             }
 
-            val woken =
-                withTimeoutOrNull(remaining) { wifiChanged.receive() } != null
+            // Wait for whichever comes first: Wi-Fi change, NOBET change or timeout
+            val reason = withTimeoutOrNull(remaining) {
+                select<String> {
+                    wifiChanged.onReceive { "WIFI" }
+                    nobetChanged.onReceive { "NOBET" }
+                }
+            }
 
-            if (woken && sbidWifiLostAfterChange()) {
-                Log.d("SBID_WIFI", "SBID Wi-Fi lost, skipping heartbeat wait")
-                return
+            when (reason) {
+                "NOBET" -> {
+                    // Restriction changed: send a heartbeat now
+                    return
+                }
+
+                "WIFI" -> {
+                    if (sbidWifiLostAfterChange()) {
+                        Log.d("SBID_WIFI", "SBID Wi-Fi lost, skipping heartbeat wait")
+                        return
+                    }
+                }
+
+                // null = 30 s timeout reached, the loop returns at the top
             }
         }
     }
