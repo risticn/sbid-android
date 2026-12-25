@@ -147,16 +147,24 @@ class HeartbeatService : Service() {
                     val nobetRestricted =
                         beaconScanner?.isRestrictionActive() == true
 
+                    val nobetRssi = beaconScanner?.getAverageRssi()
+
                     Log.d(
                         "SBID_NOBET",
-                        "NOBET restriction state: ${if (nobetRestricted) "ACTIVE" else "LIFTED"}"
+                        "NOBET restriction state: ${if (nobetRestricted) "ACTIVE" else "LIFTED"}, " +
+                                "average RSSI=${nobetRssi ?: "none"} dBm"
                     )
                     when (SbidApi.validateToken(token)) {
 
                         "VALID" -> {
 
                             val heartbeatOk =
-                                SbidApi.sendHeartbeat(this@HeartbeatService, token)
+                                SbidApi.sendHeartbeat(
+                                    this@HeartbeatService,
+                                    token,
+                                    nobetRestricted,
+                                    nobetRssi
+                                )
 
                             val currentDeviceId = prefs.getInt("device_id", -1)
 

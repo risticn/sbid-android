@@ -98,7 +98,9 @@ object SbidApi {
 
     fun sendHeartbeat(
         context: Context,
-        token: String
+        token: String,
+        nobetRestricted: Boolean? = null,
+        nobetRssi: Int? = null
     ): Boolean {
 
         return try {
@@ -119,6 +121,12 @@ object SbidApi {
 
                 val payload = JSONObject()
                 payload.put("token", token)
+
+                // NOBET Bluetooth status (only sent when known)
+                if (nobetRestricted != null) {
+                    payload.put("nobet_restricted", nobetRestricted)
+                    payload.put("nobet_rssi", nobetRssi ?: JSONObject.NULL)
+                }
 
                 OutputStreamWriter(
                     connection.outputStream

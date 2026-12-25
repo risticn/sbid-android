@@ -79,6 +79,21 @@ class BeaconScanner(
     fun isRestrictionActive(): Boolean {
         return nobetRestrictionActive
     }
+
+    /**
+     * Returns the current average NOBET RSSI (dBm), rounded,
+     * or null if no beacon has been seen recently.
+     * Safe to read from the heartbeat service.
+     */
+    fun getAverageRssi(): Int? {
+        synchronized(rssiSamples) {
+            if (rssiSamples.isEmpty()) {
+                return null
+            }
+            return Math.round(rssiSamples.map { it.second }.average()).toInt()
+        }
+    }
+
     private val scanCallback = object : ScanCallback() {
 
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -216,7 +231,8 @@ class BeaconScanner(
                                     TAG,
                                     "NOBET restriction LIFTED (beacon not detected for 10 seconds)"
                                 )
-                            }                        }
+                            }
+                        }
                     }
                 }
             }
